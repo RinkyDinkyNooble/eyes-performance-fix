@@ -1,6 +1,6 @@
 # eYes Performance Fix <span style="color:#e03e2d">(Unofficial Patch)</span>
 
-A companion mod for **The eYes Remastered** 1.3.0 (Forge 1.20.1) that makes its **mobs, satellites, trees and eYe Soil** <span style="color:#2dc26b"><strong>much cheaper for the server</strong></span>, with the same results. <span style="color:#e03e2d"><strong>The eYes Remastered itself is still required.</strong></span>
+A companion mod for **The eYes Remastered** (Forge 1.20.1) that makes its **mobs and satellites** <span style="color:#2dc26b"><strong>much cheaper for the server</strong></span>, with the same results. <span style="color:#e03e2d"><strong>The eYes Remastered itself is still required.</strong></span>
 
 ***
 
@@ -17,7 +17,7 @@ A companion mod for **The eYes Remastered** 1.3.0 (Forge 1.20.1) that makes its 
   </tr>
   <tr>
     <td><strong>The eYes Remastered</strong></td>
-    <td><a href="https://www.curseforge.com/minecraft/mc-mods/the-eyes">1.3.0</a></td>
+    <td><a href="https://www.curseforge.com/minecraft/mc-mods/the-eyes">The eYes Takeover 1.1.1</a> (for eYes 1.3.0, use version 1.0.0 of this patch)</td>
   </tr>
 </table>
 
@@ -38,7 +38,7 @@ A companion mod for **The eYes Remastered** 1.3.0 (Forge 1.20.1) that makes its 
   </tr>
 </table>
 
-<p align="center"><em>The FPS counter is in the top left. The two screenshots aren't from exactly the same spot, since the eYes move around and keep spawning, but they're from the same fight.</em></p>
+<p align="center"><em>The FPS counter is in the top left. The two screenshots aren't from exactly the same spot, since the eYes move around and keep spawning, but they're from the same fight. Taken with version 1.0.0 on eYes 1.3.0.</em></p>
 
 ***
 

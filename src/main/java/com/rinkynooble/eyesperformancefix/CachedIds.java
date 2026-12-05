@@ -3,9 +3,7 @@ package com.rinkynooble.eyesperformancefix;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
-import net.minecraft.world.level.block.Block;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -21,7 +19,6 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class CachedIds {
     private static final Map<String, ResourceLocation> LOCATIONS = new ConcurrentHashMap<>();
     private static final Map<ResourceKey<?>, Map<ResourceLocation, TagKey<?>>> TAGS = new ConcurrentHashMap<>();
-    private static final Map<ResourceLocation, TagKey<Block>> BLOCK_TAGS = new ConcurrentHashMap<>();
 
     private CachedIds() {
     }
@@ -35,9 +32,5 @@ public final class CachedIds {
     public static <T> TagKey<T> tag(ResourceKey<? extends Registry<T>> registry, ResourceLocation id) {
         return (TagKey<T>) TAGS.computeIfAbsent(registry, key -> new ConcurrentHashMap<>())
                 .computeIfAbsent(id, key -> TagKey.create(registry, key));
-    }
-
-    public static TagKey<Block> blockTag(ResourceLocation id) {
-        return BLOCK_TAGS.computeIfAbsent(id, BlockTags::create);
     }
 }

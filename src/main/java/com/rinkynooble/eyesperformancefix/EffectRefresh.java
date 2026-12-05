@@ -5,7 +5,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 
 /**
- * Satellites and trees give the same effect to every mob around them on every tick, and every
+ * Satellites give the same effect to every mob around them on every tick, and every
  * {@code addEffect} call posts Forge's effect events to every listener in the pack.
  *
  * <p>When the mob already has that effect at the same amplifier and flags, the call can at most

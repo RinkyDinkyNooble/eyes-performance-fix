@@ -7,7 +7,6 @@
   "refmap": "eyesperformancefix.refmap.json",
   "mixins": [
     "AttackAiThingProcedureMixin",
-    "BlockSpreadProcedureMixin",
     "EyeColonyStage3TickMixin",
     "EyeTreeStage3TickMixin"
   ],

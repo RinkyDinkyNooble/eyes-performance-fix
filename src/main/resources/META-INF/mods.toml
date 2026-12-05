@@ -11,7 +11,7 @@ displayURL="${mod_url}"
 logoFile="${mod_id}.png"
 logoBlur=false
 authors="${mod_authors}"
-credits="The eYes Are Back is made by Caliy the Calico and FabexSrednica. This is an unofficial patch for it."
+credits="The eYes Remastered is made by Caliy the Calico and FabexSrednica. This is an unofficial patch for it."
 # Works on either side alone, so a client and server don't have to match.
 displayTest="IGNORE_ALL_VERSION"
 description='''${mod_description}'''

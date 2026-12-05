@@ -5,15 +5,10 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.rinkynooble.eyesperformancefix.CachedIds;
 import com.rinkynooble.eyesperformancefix.EyesPerformanceFix;
-import com.rinkynooble.eyesperformancefix.SpreadCheck;
 import com.rinkynooble.eyesperformancefix.TargetSearch;
 import net.mcreator.theeyesareback.entity.EyeColonyStage3Entity;
-import net.mcreator.theeyesareback.entity.EyeSourceStage1Entity;
-import net.mcreator.theeyesareback.entity.EyeTreeStage2Entity;
 import net.mcreator.theeyesareback.entity.EyeTreeStage3Entity;
-import net.mcreator.theeyesareback.init.TheEyesAreBackModMobEffects;
 import net.mcreator.theeyesareback.procedures.AttackAiThingProcedure;
-import net.mcreator.theeyesareback.procedures.BlockSpreadProcedure;
 import net.mcreator.theeyesareback.procedures.EyeColonyStage3OnEntityTickUpdateProcedure;
 import net.mcreator.theeyesareback.procedures.EyeTreeStage3OnEntityTickUpdateProcedure;
 import net.minecraft.commands.CommandSourceStack;
@@ -25,7 +20,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -33,6 +27,7 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import com.mojang.authlib.GameProfile;
@@ -56,6 +51,7 @@ import org.objectweb.asm.tree.MethodNode;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -100,10 +96,10 @@ public class EyesVerify {
                 .then(Commands.literal("targets").executes(safe(ctx -> targets(ctx, false)))
                         .then(Commands.literal("fresh").executes(safe(ctx -> targets(ctx, true)))))
                 .then(Commands.literal("effects").executes(safe(EyesVerify::effects)))
-                .then(Commands.literal("spread")
+                .then(Commands.literal("players")
                         .then(Commands.argument("count", IntegerArgumentType.integer(1, 1000000))
                                 .then(Commands.argument("seed", IntegerArgumentType.integer())
-                                        .executes(safe(EyesVerify::spread)))))
+                                        .executes(safe(EyesVerify::players)))))
                 .then(Commands.literal("tags").executes(safe(EyesVerify::tags)))
                 .then(Commands.literal("watch")
                         .then(Commands.argument("ticks", IntegerArgumentType.integer(1, 100000))
@@ -187,29 +183,31 @@ public class EyesVerify {
 
     // ---------------------------------------------------------------- fake player
 
-    private static FakePlayer fakePlayer;
+    private static final List<FakePlayer> fakePlayers = new ArrayList<>();
 
     /**
      * A survival "player" at the command's position, so a headless server can test the eYes' player
-     * targeting. Forge's fake players are invulnerable and don't tick.
+     * targeting. Forge's fake players are invulnerable and don't tick. Each call adds another one.
      */
     private static int addFakePlayer(CommandContext<CommandSourceStack> ctx) {
         ServerLevel level = ctx.getSource().getLevel();
         Vec3 at = ctx.getSource().getPosition();
-        FakePlayer player = FakePlayerFactory.get(level, new GameProfile(UUID.fromString("6d3c4a8e-0f4b-4c55-9a51-0e1e5a0b7e11"), "EyesVerifyTarget"));
+        int n = fakePlayers.size();
+        UUID id = new UUID(0x6d3c4a8e0f4b4c55L, 0x9a510e1e5a0b7e11L + n);
+        FakePlayer player = FakePlayerFactory.get(level, new GameProfile(id, "EyesVerifyTarget" + n));
         player.moveTo(at.x, at.y, at.z, 0.0F, 0.0F);
         level.addNewPlayer(player);
-        fakePlayer = player;
+        fakePlayers.add(player);
         say(ctx, "Added fake player " + describe(player) + " at " + BlockPos.containing(at).toShortString());
         return 1;
     }
 
     private static int removeFakePlayer(CommandContext<CommandSourceStack> ctx) {
-        if (fakePlayer != null) {
-            fakePlayer.serverLevel().removePlayerImmediately(fakePlayer, Entity.RemovalReason.DISCARDED);
-            fakePlayer = null;
+        for (FakePlayer player : fakePlayers) {
+            player.serverLevel().removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
         }
-        say(ctx, "Removed the fake player");
+        say(ctx, "Removed " + fakePlayers.size() + " fake players");
+        fakePlayers.clear();
         return 1;
     }
 
@@ -354,8 +352,7 @@ public class EyesVerify {
      * Every third-stage satellite's and tree's tick, original and patched, from the same state. Every
      * living entity around must end with the same effects, amplifiers, flags and hidden effects. The
      * one allowed difference is the timer of an effect whose refresh the patch put off: the
-     * satellite's 5-tick effects with 3 or more ticks left, the tree's level I Eye Sickness with 5,980
-     * or more.
+     * satellite's 5-tick effects with 3 or more ticks left.
      */
     private static int effects(CommandContext<CommandSourceStack> ctx) throws Exception {
         int calls = 0;
@@ -502,94 +499,77 @@ public class EyesVerify {
                 || type == MobEffects.JUMP && amplifier == 1 || type == MobEffects.DAMAGE_RESISTANCE && amplifier == 0)) {
             return 3;
         }
-        if (duration == 6000 && type == TheEyesAreBackModMobEffects.EYE_SICKNESS.get() && amplifier == 0) {
-            return 5980;
-        }
         return -1;
     }
 
-    // ---------------------------------------------------------------- spread
+    // ---------------------------------------------------------------- players
 
     /**
-     * eYe Soil's early return, at random spots around every tree (and anywhere near the command's
-     * position): the patch returns early exactly when none of the original's three loops would find
-     * its tree. Then times the procedure at the spots without trees, where it changes nothing.
+     * The satellite's meteor loop only acts on players, so the patch looks up players only. At random
+     * spots around every satellite (and near the command's position), the list the loop then goes
+     * through must be the original's: the players in its 75-block search, in the order of its sort.
+     * Then times the two searches.
      */
-    private static int spread(CommandContext<CommandSourceStack> ctx) {
+    private static int players(CommandContext<CommandSourceStack> ctx) {
         int count = IntegerArgumentType.getInteger(ctx, "count");
         Random random = new Random(IntegerArgumentType.getInteger(ctx, "seed"));
         ServerLevel level = ctx.getSource().getLevel();
         Vec3 origin = ctx.getSource().getPosition();
 
-        List<Entity> trees = new ArrayList<>();
+        List<Entity> satellites = new ArrayList<>();
         for (Entity entity : level.getAllEntities()) {
-            if (entity instanceof EyeSourceStage1Entity || entity instanceof EyeTreeStage2Entity || entity instanceof EyeTreeStage3Entity) {
-                trees.add(entity);
+            if (entity instanceof EyeColonyStage3Entity) {
+                satellites.add(entity);
             }
         }
 
-        int withTree = 0;
+        int spots = 0;
+        int withPlayers = 0;
+        int mostPlayers = 0;
         int failures = 0;
-        List<BlockPos> empty = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
-            Vec3 around = !trees.isEmpty() && random.nextBoolean()
-                    ? trees.get(random.nextInt(trees.size())).position() : origin;
-            BlockPos pos = BlockPos.containing(around.add(random.nextInt(61) - 30, random.nextInt(41) - 20, random.nextInt(61) - 30));
-            if (!level.isLoaded(pos)) {
-                continue;
-            }
-            boolean original = originalFindsTree(level, pos.getX(), pos.getY(), pos.getZ());
-            boolean patched = SpreadCheck.anyTreeNear(level, pos.getX(), pos.getY(), pos.getZ());
-            if (original != patched) {
-                failures++;
-                if (failures <= 10) {
-                    say(ctx, "Mismatch at " + pos.toShortString() + ": original finds a tree " + original + ", patch " + patched);
-                }
-            }
-            if (original) {
-                withTree++;
-            } else {
-                empty.add(pos);
-            }
-        }
-
-        // Time the whole procedure where no tree is near (it changes nothing there, with or without the patch).
         long originalNanos = 0;
         long patchedNanos = 0;
-        for (int i = 0; i < empty.size(); i++) {
-            BlockPos pos = empty.get(i);
-            for (int pass = 0; pass < 2; pass++) {
-                boolean patch = (i + pass) % 2 == 0;
-                EyesPerformanceFix.enabled = patch;
-                long start = System.nanoTime();
-                try {
-                    BlockSpreadProcedure.execute(level, pos.getX(), pos.getY(), pos.getZ());
-                } finally {
-                    EyesPerformanceFix.enabled = true;
-                }
-                long nanos = System.nanoTime() - start;
-                if (patch) {
-                    patchedNanos += nanos;
-                } else {
-                    originalNanos += nanos;
+        for (int i = 0; i < count; i++) {
+            Vec3 around = !satellites.isEmpty() && random.nextBoolean()
+                    ? satellites.get(random.nextInt(satellites.size())).position() : origin;
+            Vec3 center = around.add(random.nextInt(201) - 100, random.nextInt(81) - 40, random.nextInt(201) - 100);
+            if (!level.isLoaded(BlockPos.containing(center))) {
+                continue;
+            }
+            spots++;
+            AABB box = new AABB(center, center).inflate(75.0);
+            Comparator<Entity> byDistance = Comparator.comparingDouble(e -> e.distanceToSqr(center));
+
+            long start = System.nanoTime();
+            List<Entity> original = level.getEntitiesOfClass(Entity.class, box, e -> true).stream().sorted(byDistance).toList();
+            long middle = System.nanoTime();
+            List<Entity> patched = new ArrayList<Entity>(level.getEntitiesOfClass(Player.class, box, e -> true)).stream().sorted(byDistance).toList();
+            long end = System.nanoTime();
+            originalNanos += middle - start;
+            patchedNanos += end - middle;
+
+            List<Entity> originalPlayers = original.stream().filter(e -> e instanceof Player).toList();
+            if (!originalPlayers.isEmpty()) {
+                withPlayers++;
+                mostPlayers = Math.max(mostPlayers, originalPlayers.size());
+            }
+            if (!originalPlayers.equals(patched)) {
+                failures++;
+                if (failures <= 10) {
+                    say(ctx, "Mismatch at " + BlockPos.containing(center).toShortString() + ": original " + names(originalPlayers)
+                            + ", patched " + names(patched));
                 }
             }
         }
-        int timed = Math.max(1, empty.size());
-        say(ctx, String.format("%s spread: %d spots (%d with a tree in reach), %d mismatches. "
-                        + "Time per call without a tree: original %.2f us, patched %.2f us.",
-                failures == 0 ? "PASS" : "FAIL", withTree + empty.size(), withTree, failures,
-                originalNanos / 1000.0 / timed, patchedNanos / 1000.0 / timed));
+        say(ctx, String.format("%s players: %d spots (%d with players in reach, up to %d), %d mismatches. "
+                        + "Search time per spot: original %.2f us, patched %.2f us.",
+                failures == 0 ? "PASS" : "FAIL", spots, withPlayers, mostPlayers, failures,
+                originalNanos / 1000.0 / Math.max(1, spots), patchedNanos / 1000.0 / Math.max(1, spots)));
         return failures == 0 ? 1 : 0;
     }
 
-    /** The original's three searches, plainly: does any loop find the entity class it acts on? */
-    private static boolean originalFindsTree(ServerLevel level, double x, double y, double z) {
-        Vec3 center = new Vec3(x, y, z);
-        AABB at = new AABB(center, center);
-        return level.getEntitiesOfClass(Entity.class, at.inflate(5.0), e -> true).stream().anyMatch(e -> e instanceof EyeSourceStage1Entity)
-                || level.getEntitiesOfClass(Entity.class, at.inflate(10.0), e -> true).stream().anyMatch(e -> e instanceof EyeTreeStage2Entity)
-                || level.getEntitiesOfClass(Entity.class, at.inflate(20.0), e -> true).stream().anyMatch(e -> e instanceof EyeTreeStage3Entity);
+    private static List<String> names(List<Entity> entities) {
+        return entities.stream().map(EyesVerify::describe).toList();
     }
 
     // ---------------------------------------------------------------- tags
@@ -601,17 +581,13 @@ public class EyesVerify {
     private static int tags(CommandContext<CommandSourceStack> ctx) throws Exception {
         int checked = 0;
         int failures = 0;
-        for (Class<?> procedure : List.of(BlockSpreadProcedure.class, AttackAiThingProcedure.class,
+        for (Class<?> procedure : List.of(AttackAiThingProcedure.class,
                 EyeColonyStage3OnEntityTickUpdateProcedure.class, EyeTreeStage3OnEntityTickUpdateProcedure.class)) {
             for (String id : idStrings(procedure)) {
                 ResourceLocation fresh = new ResourceLocation(id);
                 ResourceLocation cached = CachedIds.location(id);
-                boolean same = fresh.equals(cached) && CachedIds.location(id) == cached;
-                if (procedure == BlockSpreadProcedure.class) {
-                    same &= CachedIds.blockTag(cached) == BlockTags.create(fresh);
-                } else {
-                    same &= CachedIds.tag(Registries.ENTITY_TYPE, cached) == TagKey.create(Registries.ENTITY_TYPE, fresh);
-                }
+                boolean same = fresh.equals(cached) && CachedIds.location(id) == cached
+                        && CachedIds.tag(Registries.ENTITY_TYPE, cached) == TagKey.create(Registries.ENTITY_TYPE, fresh);
                 checked++;
                 if (!same) {
                     failures++;
@@ -655,8 +631,8 @@ public class EyesVerify {
 
     /**
      * Over many ticks of the running game: every eYe mob that stays in a satellite's range keeps
-     * Speed III, Jump Boost II and Resistance I, and every mob that stays in a tree's range keeps Eye
-     * Sickness, at the end of every tick, with time left for its next tick. Also counts effect events.
+     * Speed III, Jump Boost II and Resistance I at the end of every tick, with time left for its next
+     * tick. Also counts effect events and times the ticks.
      */
     private static final class Watch {
         private final CommandSourceStack source;
@@ -665,7 +641,7 @@ public class EyesVerify {
         private long checks;
         private long failures;
         private int minSatelliteLeft = Integer.MAX_VALUE;
-        private int minSicknessLeft = Integer.MAX_VALUE;
+        private long stronger;
         private long tickNanos;
         // How many ticks in a row each entity has been in a source's range.
         private Map<Long, Integer> inRange = new HashMap<>();
@@ -683,15 +659,13 @@ public class EyesVerify {
             TagKey<net.minecraft.world.entity.EntityType<?>> eyeMob = TagKey.create(Registries.ENTITY_TYPE, new ResourceLocation("eye:mob"));
             for (ServerLevel level : server.getAllLevels()) {
                 for (Entity sourceEntity : level.getAllEntities()) {
-                    boolean satellite = sourceEntity instanceof EyeColonyStage3Entity;
-                    if (!satellite && !(sourceEntity instanceof EyeTreeStage3Entity)) {
+                    if (!(sourceEntity instanceof EyeColonyStage3Entity)) {
                         continue;
                     }
                     Vec3 center = sourceEntity.position();
-                    AABB box = new AABB(center, center).inflate(satellite ? 125.0 : 50.0);
+                    AABB box = new AABB(center, center).inflate(125.0);
                     for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class, box, e -> true)) {
-                        boolean affected = satellite ? entity.getType().is(eyeMob) : entity instanceof Mob;
-                        if (!affected || entity.isRemoved()) {
+                        if (!entity.getType().is(eyeMob) || entity.isRemoved()) {
                             continue;
                         }
                         long key = ((long) sourceEntity.getId() << 32) | (entity.getId() & 0xffffffffL);
@@ -701,23 +675,11 @@ public class EyesVerify {
                             continue;
                         }
                         checks++;
-                        if (satellite) {
-                            int left = Math.min(left(entity, MobEffects.MOVEMENT_SPEED, 2),
-                                    Math.min(left(entity, MobEffects.JUMP, 1), left(entity, MobEffects.DAMAGE_RESISTANCE, 0)));
-                            minSatelliteLeft = Math.min(minSatelliteLeft, left);
-                            if (left < 2) {
-                                fail(sourceEntity, entity, "satellite effects " + entity.getActiveEffects());
-                            }
-                        } else {
-                            MobEffectInstance sickness = entity.getEffect(TheEyesAreBackModMobEffects.EYE_SICKNESS.get());
-                            if (sickness == null) {
-                                fail(sourceEntity, entity, "no Eye Sickness");
-                            } else if (sickness.getAmplifier() == 0) {
-                                minSicknessLeft = Math.min(minSicknessLeft, sickness.getDuration());
-                                if (sickness.getDuration() < 5978) {
-                                    fail(sourceEntity, entity, "Eye Sickness " + sickness);
-                                }
-                            }
+                        int left = Math.min(left(entity, MobEffects.MOVEMENT_SPEED, 2),
+                                Math.min(left(entity, MobEffects.JUMP, 1), left(entity, MobEffects.DAMAGE_RESISTANCE, 0)));
+                        minSatelliteLeft = Math.min(minSatelliteLeft, left);
+                        if (left < 2) {
+                            fail(sourceEntity, entity, "satellite effects " + entity.getActiveEffects());
                         }
                     }
                 }
@@ -726,11 +688,10 @@ public class EyesVerify {
             if (--ticksLeft <= 0) {
                 countingEffects = false;
                 String message = String.format("%s watch: %d ticks, %d mob-ticks checked, %d failures, patch %s. "
-                                + "Least time left: satellite effects %s, level I Eye Sickness %s. Effect events: %.1f a tick. "
+                                + "Least time left: satellite effects %s (%d times a stronger copy from elsewhere). Effect events: %.1f a tick. "
                                 + "Mean tick time: %.2f ms.",
                         failures == 0 ? "PASS" : "FAIL", totalTicks, checks, failures, EyesPerformanceFix.enabled ? "on" : "off",
-                        minSatelliteLeft == Integer.MAX_VALUE ? "-" : minSatelliteLeft,
-                        minSicknessLeft == Integer.MAX_VALUE ? "-" : minSicknessLeft, effectEvents / (double) totalTicks,
+                        minSatelliteLeft == Integer.MAX_VALUE ? "-" : minSatelliteLeft, stronger, effectEvents / (double) totalTicks,
                         tickNanos / 1e6 / totalTicks);
                 LOGGER.info(message);
                 source.sendSuccess(() -> Component.literal(message), false);
@@ -738,9 +699,22 @@ public class EyesVerify {
             }
         }
 
-        private static int left(LivingEntity entity, MobEffect type, int amplifier) {
+        /**
+         * Ticks left of the satellite's level of the effect, or -1 without it. A stronger copy from
+         * another source (Takeover's Crawling Ender eYemination gives Resistance II for 5 ticks) counts
+         * as enough: the satellite's call then goes to the original either way (the patch only puts off
+         * a call when the mob's copy is at exactly the satellite's level).
+         */
+        private int left(LivingEntity entity, MobEffect type, int amplifier) {
             MobEffectInstance effect = entity.getEffect(type);
-            return effect != null && effect.getAmplifier() == amplifier ? effect.getDuration() : -1;
+            if (effect == null || effect.getAmplifier() < amplifier) {
+                return -1;
+            }
+            if (effect.getAmplifier() > amplifier) {
+                stronger++;
+                return Integer.MAX_VALUE;
+            }
+            return effect.getDuration();
         }
 
         private void fail(Entity source, Entity entity, String what) {
